@@ -1,0 +1,1196 @@
+<!DOCTYPE html>
+<!-- Winder Control app v4.2 (8 Dec 2026): "Both" means the winder reverses every 5 turns (needs sketch v2.2); direction and turns
+     changes reach a winder that is already turning straight away.
+     v4.1 (29 Nov 2026): schedules set by NUMBER OF TURNS (turns each time + repeat), with turns-per-day
+     and run-time worked out for you; "Run now" turns the set number of turns. Needs supabase_v4_1_turns.sql and sketch v2.1.
+     v4.0 (18 Nov 2026): user logins with admin approval, Admin menu (approve emails, roles, disable/delete users,
+     see everyone's watches), Settings with WiFi networks saved on this device only, and "Add a watch" that sends WiFi details
+     straight to a new winder (its setup hotspot) - no WiFi details in the winder sketch any more.
+     Needs supabase_v4_multiuser.sql and winder sketch v2.0.
+     v3.2: reliable Run/Stop.  v3.1: plug-and-play pairing.  v3.0: name-only Add watch. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Winder Control</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+  :root{
+    --bg-0:#0a0d18; --bg-1:#10142450;
+    --panel:#141a2e; --panel-2:#1a2138;
+    --green:#00e676; --green-dim:#0a3a28;
+    --blue:#3b82f6; --blue-dim:#0f2450;
+    --stop:#ff5c72; --stop-dim:#3a0f18;
+    --ink:#eef1f8; --ink-dim:#8891ac;
+    --line-soft:#232a45;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html{-webkit-text-size-adjust:100%;}
+  body{
+    margin:0; min-height:100vh; color:var(--ink); font-family:'Calibri','Carlito','Inter',sans-serif;
+    padding:22px 20px calc(90px + env(safe-area-inset-bottom)) 20px;
+    -webkit-overflow-scrolling:touch; overscroll-behavior-y:none;
+    background:
+      radial-gradient(ellipse 900px 500px at 10% -10%, rgba(0,230,118,0.06), transparent 60%),
+      radial-gradient(ellipse 800px 600px at 100% 0%, rgba(59,130,246,0.07), transparent 60%),
+      linear-gradient(180deg, #0a0d18, #0d1120 40%, #0a0d18);
+    background-attachment:fixed;
+    max-width:1100px; margin-left:auto; margin-right:auto;
+  }
+
+  .brand{display:flex;align-items:center;gap:12px;margin-bottom:4px;}
+  .crown{width:32px;height:32px;border-radius:50%;flex-shrink:0;
+    background:conic-gradient(from 200deg, var(--green), var(--blue), var(--green));
+    box-shadow:0 0 0 3px rgba(0,230,118,0.1), 0 4px 16px rgba(0,0,0,0.5);}
+  h1{font-family:'Calibri','Carlito','Inter',sans-serif;font-weight:800;font-size:24px;margin:0;letter-spacing:-0.3px;}
+  .sub{color:var(--ink-dim);font-size:12.5px;margin:4px 0 0 44px;}
+
+  .connect{display:flex;gap:10px;align-items:center;margin:18px 0 10px 44px;flex-wrap:wrap;}
+  .connect button{background:var(--panel-2);color:var(--green);border:1px solid var(--green-dim);padding:7px 16px;border-radius:20px;font-weight:700;font-size:11px;cursor:pointer;}
+  .dot{width:8px;height:8px;border-radius:50%;background:#555;display:inline-block;box-shadow:0 0 8px currentColor;}
+  .dot.on{background:var(--green);color:var(--green);} .dot.off{background:var(--stop);color:var(--stop);}
+  .status{font-size:12px;color:var(--ink-dim);font-family:'IBM Plex Mono',monospace;}
+
+  #deviceBanner{display:none;margin:0 0 20px 44px;padding:11px 18px;border-radius:24px;font-size:12.5px;font-weight:600;}
+
+  .panel{display:none;}
+  .panel.active{display:block;}
+
+  .overview-stats{margin:0 0 16px 44px;font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:var(--ink-dim);letter-spacing:0.3px;}
+
+  /* ---------- Overview cards ---------- */
+  .overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-left:44px;}
+  .ov-card{background:var(--panel);border:1px solid var(--line-soft);border-radius:20px;padding:18px 20px;box-shadow:0 8px 24px rgba(0,0,0,0.25);}
+  .ov-top{display:flex;align-items:center;gap:14px;}
+  .ov-info{flex:1;min-width:0;}
+  .ov-name-row{display:flex;align-items:center;gap:6px;cursor:pointer;}
+  .ov-name{font-family:'Calibri','Carlito','Inter',sans-serif;font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .ov-name-input{font-family:'Calibri','Carlito','Inter',sans-serif;font-size:17px;font-weight:700;background:var(--panel-2);border:1px solid var(--green-dim);border-radius:6px;color:var(--ink);padding:2px 8px;width:100%;}
+  .ov-edit-icon{width:13px;height:13px;flex-shrink:0;opacity:0.5;}
+  .ov-badge{display:inline-block;margin-top:6px;font-size:10px;font-weight:800;letter-spacing:0.4px;text-transform:uppercase;padding:4px 11px;border-radius:20px;}
+  .badge-running{background:var(--green-dim);color:var(--green);}
+  .badge-scheduled{background:var(--blue-dim);color:var(--blue);}
+  .badge-off{background:rgba(136,145,172,0.12);color:var(--ink-dim);}
+
+  .ov-body{cursor:pointer;}
+  .ov-quick{margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft);}
+  .ov-dir-seg{display:flex;background:var(--panel-2);border-radius:12px;padding:3px;margin-bottom:10px;}
+  .dir-btn{flex:1;background:none;border:none;padding:7px 0;border-radius:9px;color:var(--ink-dim);font-size:16px;cursor:pointer;line-height:1;display:flex;align-items:center;justify-content:center;}
+  .dir-btn.active{background:var(--blue-dim);color:var(--blue);}
+  .ov-speed-row{display:flex;align-items:center;gap:10px;}
+  .ov-speed-row input[type=range]{flex:1;accent-color:var(--green);height:20px;}
+  .ov-speed-val{font-family:'IBM Plex Mono',monospace;font-size:11.5px;color:var(--green);width:52px;text-align:right;font-weight:700;flex-shrink:0;}
+
+  .ov-actions{display:flex;gap:8px;margin-top:12px;}
+  .ov-btn{flex:1;padding:9px 0;border-radius:14px;border:1px solid var(--line-soft);background:var(--panel-2);font-size:11.5px;font-weight:700;cursor:pointer;letter-spacing:0.2px;}
+  .ov-btn.run{border-color:var(--green-dim);color:var(--green);}
+  .ov-btn.stop{border-color:var(--stop-dim);color:var(--stop);}
+  .ov-btn:active{filter:brightness(1.3);}
+
+  .add-ov-card{border:1.5px dashed var(--line-soft);background:transparent;display:flex;align-items:center;justify-content:center;min-height:76px;color:var(--green);font-family:'Calibri','Carlito','Inter',sans-serif;font-size:15px;font-weight:700;cursor:pointer;border-radius:20px;}
+
+  /* ---------- Schedule panel ---------- */
+  .motor-picker{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 10px 44px;margin-bottom:16px;-webkit-overflow-scrolling:touch;}
+  .motor-chip{flex-shrink:0;background:var(--panel-2);border:1px solid var(--line-soft);color:var(--ink-dim);padding:9px 18px;border-radius:22px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap;}
+  .motor-chip.active{border-color:var(--green);color:var(--green);background:var(--green-dim);}
+
+  .card-block{background:var(--panel);border:1px solid var(--line-soft);border-radius:20px;padding:22px 22px;margin:0 20px 0 44px;max-width:520px;box-shadow:0 8px 24px rgba(0,0,0,0.25);}
+
+  .no-sched-title{font-family:'Calibri','Carlito','Inter',sans-serif;font-size:18px;font-weight:700;margin-bottom:6px;}
+  .no-sched-sub{color:var(--ink-dim);font-size:13px;margin-bottom:20px;}
+  .add-sched-btn{width:100%;padding:14px;border-radius:16px;border:none;background:linear-gradient(135deg, var(--green), #00c060);color:#04140b;font-weight:800;font-size:14px;cursor:pointer;}
+
+  .sched-summary-row{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line-soft);font-size:13.5px;}
+  .sched-summary-row:last-of-type{border-bottom:none;}
+  .sched-summary-row .lbl{color:var(--ink-dim);}
+  .sched-summary-row .val{font-family:'IBM Plex Mono',monospace;font-weight:600;}
+  .sched-actions{display:flex;gap:10px;margin-top:18px;}
+  .sched-actions button{flex:1;padding:12px 0;border-radius:14px;font-size:12.5px;font-weight:700;cursor:pointer;}
+  .sched-actions .edit-btn{background:var(--panel-2);border:1px solid var(--blue-dim);color:var(--blue);}
+  .sched-actions .remove-btn{background:var(--panel-2);border:1px solid var(--stop-dim);color:var(--stop);}
+
+  .name-input{background:transparent;border:none;border-bottom:1px dashed var(--line-soft);color:var(--ink);font-family:'Calibri','Carlito','Inter',sans-serif;font-size:19px;font-weight:700;padding:2px 0;width:100%;margin-bottom:4px;}
+  .name-input:focus{outline:none;border-bottom-color:var(--green);}
+  .ov-btn.waiting{opacity:.75;animation:blink 1s infinite;}
+  @keyframes blink{50%{opacity:.45;}}
+  .pending-card{border:1.5px solid var(--green);background:var(--green-dim);border-radius:18px;padding:16px 18px;margin:14px 20px 0 44px;max-width:620px;}
+  .pending-title{font-weight:800;font-size:15px;color:var(--ink);display:flex;align-items:center;gap:8px;}
+  .pending-sub{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--ink-dim);margin:6px 0 12px;}
+  .pending-row{display:flex;gap:8px;flex-wrap:wrap;}
+  .pending-row select,.pending-row input{flex:1;min-width:150px;padding:10px 12px;border-radius:12px;border:1px solid var(--line-soft);background:var(--panel-2);color:var(--ink);font-size:14px;}
+  .pending-row button{padding:10px 22px;border-radius:12px;border:none;background:linear-gradient(135deg, var(--green), #00c060);color:#04140b;font-weight:800;cursor:pointer;}
+  .pulse{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 rgba(0,230,118,.6);animation:pulse 1.6s infinite;}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(0,230,118,.6);}70%{box-shadow:0 0 0 10px rgba(0,230,118,0);}100%{box-shadow:0 0 0 0 rgba(0,230,118,0);}}
+  .remove-watch-btn{margin-top:14px;width:100%;padding:11px;border-radius:12px;border:1px solid #4a1a28;background:transparent;color:#ff5c72;font-weight:700;cursor:pointer;}
+  .ov-id.on{color:#00e676;border-color:#0f4a30;}
+  .ov-id.off{color:#ff5c72;border-color:#4a1a28;}
+  .ov-id{display:inline-block;margin:6px 0 0 8px;font-family:'IBM Plex Mono',monospace;font-size:10px;font-weight:700;color:var(--ink-dim);border:1px solid var(--line-soft);padding:3px 8px;border-radius:20px;vertical-align:middle;}
+  .wiring-note{font-family:'IBM Plex Mono',monospace;font-size:10px;color:var(--ink-dim);margin-bottom:16px;}
+
+  .row{display:flex;gap:10px;margin-bottom:12px;align-items:center;}
+  .row label{font-size:11px;color:var(--ink-dim);width:64px;flex-shrink:0;text-transform:uppercase;letter-spacing:0.4px;font-weight:600;}
+  .row select, .row input{flex:1;background:var(--panel-2);border:1px solid var(--line-soft);color:var(--ink);padding:9px 10px;border-radius:10px;font-size:14px;font-family:'IBM Plex Mono',monospace;}
+  .row select:focus, .row input:focus{outline:none;border-color:var(--green-dim);}
+
+  .speed-row{display:flex;align-items:center;gap:12px;margin-bottom:16px;}
+  .speed-row label{font-size:11px;color:var(--ink-dim);width:64px;flex-shrink:0;text-transform:uppercase;letter-spacing:0.4px;font-weight:600;}
+  .speed-row input[type=range]{flex:1;accent-color:var(--green);}
+  .speed-val{font-family:'IBM Plex Mono',monospace;font-size:13px;color:var(--green);width:56px;text-align:right;font-weight:700;}
+
+  .btnrow{display:flex;gap:8px;margin-top:10px;}
+  .btnrow button{flex:1;padding:13px 0;border-radius:14px;border:none;font-size:13px;font-weight:800;cursor:pointer;}
+  .btnrow .save{background:linear-gradient(135deg, var(--green), #00c060);color:#04140b;}
+  .btnrow .cancel{background:var(--panel-2);border:1px solid var(--line-soft);color:var(--ink-dim);}
+
+  .add-form-card{border:1.5px dashed var(--line-soft);border-radius:20px;padding:20px 22px;margin:20px 20px 0 44px;max-width:520px;}
+  .add-form-card .row select, .add-form-card .row input{font-size:14px;}
+  .add-form-card button{width:100%;margin-top:8px;padding:13px;border-radius:14px;border:none;background:linear-gradient(135deg, var(--green), #00c060);color:#04140b;font-weight:800;cursor:pointer;}
+
+  .empty{color:var(--ink-dim);font-size:14px;padding:50px 0;text-align:center;}
+
+  /* ---------- Toasts ---------- */
+  #toastHost{position:fixed;left:0;right:0;bottom:calc(78px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:8px;z-index:40;pointer-events:none;}
+  .toast{background:#182036;border:1px solid var(--line-soft);color:var(--ink);padding:11px 20px;border-radius:24px;font-size:13px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,0.4);opacity:0;transform:translateY(10px);transition:opacity 0.25s, transform 0.25s;}
+  .toast.show{opacity:1;transform:translateY(0);}
+  .toast.success{border-color:var(--green-dim);}
+  .toast.error{border-color:var(--stop-dim);color:var(--stop);}
+
+  /* ---------- Bottom nav ---------- */
+  .bottom-nav{
+    position:fixed; left:0; right:0; bottom:0; z-index:20;
+    display:flex; background:rgba(10,13,24,0.92); backdrop-filter:blur(12px);
+    border-top:1px solid var(--line-soft);
+    padding:8px 10px calc(8px + env(safe-area-inset-bottom)) 10px;
+    max-width:1100px; margin:0 auto;
+  }
+  .bottom-nav button{
+    flex:1; background:none; border:none; color:var(--ink-dim); font-family:'Calibri','Carlito','Inter',sans-serif;
+    font-size:11px; font-weight:700; letter-spacing:0.3px; padding:8px 0 4px; cursor:pointer;
+    display:flex; flex-direction:column; align-items:center; gap:4px;
+  }
+  .bottom-nav button.active{color:var(--green);}
+  .nav-icon{width:20px;height:20px;}
+
+  @media (max-width: 640px){
+    body{padding:18px 14px calc(88px + env(safe-area-inset-bottom)) 14px;}
+    .crown{width:28px;height:28px;}
+    h1{font-size:21px;}
+    .sub, .connect, #deviceBanner, .overview-stats{margin-left:0;}
+    .overview-grid{margin-left:0;grid-template-columns:1fr;}
+    .motor-picker{padding-left:0;}
+    .card-block, .add-form-card, .pending-card{margin-left:0;margin-right:0;max-width:100%;}
+    .row select, .row input, .name-input{font-size:16px;}
+    .btnrow button, .ov-btn, .sched-actions button{padding:13px 0;}
+  }
+</style>
+<style>
+  /* ---------- v4: login, settings, admin, setup ---------- */
+  #authScreen{display:none;max-width:420px;margin:40px auto 0;}
+  #appScreen{display:none;}
+  .auth-card{background:var(--panel);border:1px solid var(--line-soft);border-radius:22px;padding:24px 22px;margin-top:22px;box-shadow:0 8px 24px rgba(0,0,0,0.3);}
+  .auth-tabs{display:flex;background:var(--panel-2);border-radius:12px;padding:3px;margin-bottom:18px;}
+  .auth-tabs button{flex:1;background:none;border:none;padding:10px 0;border-radius:9px;color:var(--ink-dim);font-weight:700;font-size:13px;cursor:pointer;}
+  .auth-tabs button.active{background:var(--green-dim);color:var(--green);}
+  .field{margin-bottom:14px;}
+  .field label{display:block;font-size:11px;color:var(--ink-dim);text-transform:uppercase;letter-spacing:0.4px;font-weight:600;margin-bottom:6px;}
+  .field input,.field select{width:100%;background:var(--panel-2);border:1px solid var(--line-soft);color:var(--ink);padding:12px;border-radius:12px;font-size:16px;}
+  .field input:focus,.field select:focus{outline:none;border-color:var(--green-dim);}
+  .primary-btn{width:100%;padding:14px;border-radius:14px;border:none;background:linear-gradient(135deg, var(--green), #00c060);color:#04140b;font-weight:800;font-size:14px;cursor:pointer;}
+  .primary-btn:disabled{opacity:.5;}
+  .ghost-btn{padding:9px 14px;border-radius:12px;border:1px solid var(--line-soft);background:var(--panel-2);color:var(--ink-dim);font-weight:700;font-size:12px;cursor:pointer;}
+  .danger-btn{padding:9px 14px;border-radius:12px;border:1px solid var(--stop-dim);background:transparent;color:var(--stop);font-weight:700;font-size:12px;cursor:pointer;}
+  .msg{font-size:13px;margin-top:12px;min-height:18px;line-height:1.45;}
+  .msg.err{color:var(--stop);} .msg.ok{color:var(--green);}
+  .hint{color:var(--ink-dim);font-size:12.5px;line-height:1.5;}
+  .user-chip{display:inline-flex;align-items:center;gap:8px;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--ink-dim);}
+  .role-tag{font-size:9.5px;font-weight:800;letter-spacing:0.5px;text-transform:uppercase;padding:3px 8px;border-radius:12px;background:var(--blue-dim);color:var(--blue);}
+  .role-tag.admin{background:#3a2a0a;color:#ffc857;}
+  .view-toggle{display:inline-flex;background:var(--panel-2);border-radius:20px;padding:3px;margin-left:10px;vertical-align:middle;}
+  .view-toggle button{background:none;border:none;color:var(--ink-dim);font-size:11px;font-weight:700;padding:5px 12px;border-radius:16px;cursor:pointer;}
+  .view-toggle button.active{background:var(--blue-dim);color:var(--blue);}
+  .owner-tag{display:inline-block;margin:6px 0 0 8px;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#ffc857;border:1px solid #4a3f1a;padding:3px 8px;border-radius:20px;}
+  .section{background:var(--panel);border:1px solid var(--line-soft);border-radius:20px;padding:20px 22px;margin:0 20px 16px 44px;max-width:620px;}
+  .section h2{font-size:16px;margin:0 0 4px;font-weight:800;}
+  .section .hint{margin-bottom:14px;}
+  .list-row{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line-soft);flex-wrap:wrap;}
+  .list-row:last-child{border-bottom:none;}
+  .list-main{flex:1;min-width:150px;}
+  .list-title{font-weight:700;font-size:14px;word-break:break-all;}
+  .list-sub{font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:var(--ink-dim);margin-top:3px;}
+  .inline-form{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;}
+  .inline-form input,.inline-form select{flex:1;min-width:140px;background:var(--panel-2);border:1px solid var(--line-soft);color:var(--ink);padding:11px 12px;border-radius:12px;font-size:15px;}
+  .inline-form button{padding:11px 18px;border-radius:12px;border:none;background:linear-gradient(135deg, var(--green), #00c060);color:#04140b;font-weight:800;cursor:pointer;}
+  .mini-select{background:var(--panel-2);border:1px solid var(--line-soft);color:var(--ink);padding:7px 8px;border-radius:10px;font-size:12px;}
+  .setup-card{border:1.5px solid var(--blue);background:#0d1a38;border-radius:18px;padding:18px 20px;margin:0 20px 16px 44px;max-width:620px;}
+  .setup-card h3{margin:0 0 4px;font-size:16px;display:flex;align-items:center;gap:8px;}
+  .steps{margin:12px 0 0;padding-left:20px;font-size:13.5px;line-height:1.6;}
+  .steps li{margin-bottom:6px;}
+  .code-box{display:inline-block;font-family:'IBM Plex Mono',monospace;font-size:20px;font-weight:700;letter-spacing:3px;background:var(--panel-2);border:1px dashed var(--blue);color:var(--ink);padding:6px 14px;border-radius:10px;margin:2px 0;}
+  .send-btn{display:block;text-align:center;text-decoration:none;margin-top:14px;padding:14px;border-radius:14px;background:linear-gradient(135deg, #3b82f6, #2563eb);color:#fff;font-weight:800;font-size:14px;}
+  .ov-sched-line{font-family:'IBM Plex Mono',monospace;font-size:10.5px;color:var(--ink-dim);margin-top:7px;}
+  .calc-note{font-size:12.5px;line-height:1.55;color:var(--ink);background:var(--panel-2);border-radius:12px;padding:10px 12px;margin-top:6px;}
+  .pulse.blue{background:var(--blue);box-shadow:0 0 0 0 rgba(59,130,246,.6);}
+  @media (max-width: 640px){
+    .section, .setup-card{margin-left:0;margin-right:0;max-width:100%;}
+    #authScreen{margin-top:10px;}
+  }
+</style>
+</head>
+<body>
+
+<!-- ===================== LOGIN ===================== -->
+<div id="authScreen">
+  <div class="brand"><div class="crown"></div><h1>Winder Control</h1></div>
+  <div class="sub">Sign in to see and control your watch winders.</div>
+  <div class="auth-card">
+    <div class="auth-tabs">
+      <button id="tabLogin" class="active" onclick="setAuthMode('login')">Log in</button>
+      <button id="tabSignup" onclick="setAuthMode('signup')">Sign up</button>
+    </div>
+    <div class="field"><label>Email</label><input id="authEmail" type="email" autocomplete="email" placeholder="you@example.com" /></div>
+    <div class="field"><label>Password</label><input id="authPass" type="password" autocomplete="current-password" placeholder="at least 6 characters" /></div>
+    <button class="primary-btn" id="authBtn" onclick="doAuth()">Log in</button>
+    <div class="msg" id="authMsg"></div>
+    <div class="hint" id="authHint" style="margin-top:10px;"></div>
+  </div>
+</div>
+
+<!-- ===================== APP ===================== -->
+<div id="appScreen">
+  <div class="brand"><div class="crown"></div><h1>Winder Control</h1></div>
+  <div class="sub"><span class="user-chip"><span id="userEmail"></span><span class="role-tag" id="userRole"></span></span></div>
+
+  <div class="connect">
+    <span class="dot" id="statusDot"></span>
+    <span class="status" id="statusText">Connecting...</span>
+    <button onclick="connect()">Reconnect</button>
+    <span class="view-toggle" id="viewToggle" style="display:none">
+      <button id="viewMine" class="active" onclick="setViewAll(false)">Mine</button>
+      <button id="viewAll" onclick="setViewAll(true)">Everyone</button>
+    </span>
+  </div>
+
+  <div id="deviceBanner"></div>
+  <div id="setupHost"></div>
+
+  <div class="panel active" id="overviewPanel">
+    <div class="overview-stats" id="overviewStats"></div>
+    <div class="overview-grid" id="overviewGrid"></div>
+  </div>
+
+  <div class="panel" id="schedulePanel">
+    <div class="motor-picker" id="motorPicker"></div>
+    <div id="scheduleContent"></div>
+  </div>
+
+  <div class="panel" id="settingsPanel"></div>
+  <div class="panel" id="adminPanel"></div>
+
+  <nav class="bottom-nav">
+    <button id="navOverview" class="active" onclick="switchTab('overview')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>
+      Overview
+    </button>
+    <button id="navSchedule" onclick="switchTab('schedule')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+      Schedule
+    </button>
+    <button id="navSettings" onclick="switchTab('settings')">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.2" r="1.1" fill="currentColor"/><path d="M2 9a14.5 14.5 0 0 1 20 0"/></svg>
+      Settings
+    </button>
+    <button id="navAdmin" onclick="switchTab('admin')" style="display:none">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M17 11l1.5 1.5L22 9"/></svg>
+      Admin
+    </button>
+  </nav>
+</div>
+
+<div id="toastHost"></div>
+
+<script>
+const SUPABASE_URL = 'https://ucwyyqofmjchlmordbba.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVjd3l5cW9mbWpjaGxtb3JkYmJhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ4OTAxMzcsImV4cCI6MjExMDQ2NjEzN30.LR2AhDYe6UzcGBcUybWmc_u8BYDUMYH1LTk8FvUnogg';
+const WINDER_SETUP_ADDRESS = 'http://192.168.4.1';   // a winder in setup mode always has this address
+
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+
+let me = null;              // { id, email, role, active }
+let isAdmin = false;
+let viewAll = false;        // admin: show everyone's watches
+let allMotors = [];         // every row the database lets us see
+let motors = [];            // the rows shown (admin "Mine" filters to own)
+let users = [];             // admin: everyone (for owner names)
+let allowed = [];           // admin: approved emails
+let currentTab = 'overview';
+let selectedMotorId = null;
+let scheduleMode = 'view';
+let pollTimer = null;
+let pendingCmd = {};
+let lastRenderKey = '';
+let pointerBusy = false, renderDeferred = false;
+let authMode = 'login';
+let setupDraft = null;      // add-a-watch form state before a code exists
+
+// ================= Small helpers =================
+const store = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch(e){ return d; } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} },
+  del(k){ try { localStorage.removeItem(k); } catch(e){} }
+};
+const WIFI_KEY = 'winder.wifi.v1', SETUP_KEY = 'winder.setup.v1';
+const nowSec = () => Math.floor(Date.now() / 1000);
+function shortName(deviceId){ return 'Winder-' + String(deviceId || '').slice(-4); }
+
+const pointerDone = () => setTimeout(() => {
+  pointerBusy = false;
+  if(renderDeferred){ renderDeferred = false; renderOverview(); }
+}, 250);
+document.addEventListener('pointerdown', () => { pointerBusy = true; }, true);
+document.addEventListener('pointerup', pointerDone, true);
+document.addEventListener('pointercancel', pointerDone, true);
+
+function showToast(message, type){
+  const host = document.getElementById('toastHost');
+  const el = document.createElement('div');
+  el.className = 'toast' + (type ? ' ' + type : '');
+  el.textContent = message;
+  host.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }, 2600);
+}
+
+function escapeHtml(str){
+  return String(str == null ? '' : str)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+function dialSVG(running, hasSchedule){
+  const ringColor = running ? '#00e676' : (hasSchedule ? '#3b82f6' : '#3a4058');
+  const handColor = running ? '#00e676' : '#5a6280';
+  const ticks = [...Array(12)].map((_, i) => {
+    const angle = (i * 30) * Math.PI / 180;
+    const r1 = i % 3 === 0 ? 14.5 : 16.5;
+    const x1 = 20 + r1 * Math.sin(angle), y1 = 20 - r1 * Math.cos(angle);
+    const x2 = 20 + 18 * Math.sin(angle), y2 = 20 - 18 * Math.cos(angle);
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#3a4058" stroke-width="${i % 3 === 0 ? 1.4 : 0.8}"/>`;
+  }).join('');
+  return `<svg width="46" height="46" viewBox="0 0 46 46" style="flex-shrink:0;">
+    <circle cx="23" cy="23" r="21.5" fill="none" stroke="${ringColor}" stroke-width="2" opacity="0.9"/>
+    <circle cx="23" cy="23" r="18" fill="#101526"/>
+    <g transform="translate(3,3)">${ticks}</g>
+    <circle cx="23" cy="23" r="2" fill="${handColor}"/>
+    <line x1="23" y1="23" x2="23" y2="10" stroke="${handColor}" stroke-width="1.6" stroke-linecap="round"
+      style="transform-origin:23px 23px;${running ? 'animation:spin 3s linear infinite' : ''}"/>
+    <style>@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}</style>
+  </svg>`;
+}
+function hasSchedule(m){ return !!m.enabled; }
+const REPEAT_OPTIONS = [30, 60, 90, 120, 180, 240, 360, 480, 720, 1440];
+function repeatLabel(min){
+  min = parseInt(min) || 120;
+  if(min >= 1440) return 'once a day';
+  if(min % 60 === 0) return 'every ' + (min / 60) + ' h';
+  if(min > 60) return 'every ' + Math.floor(min / 60) + ' h ' + (min % 60) + ' min';
+  return 'every ' + min + ' min';
+}
+function clampRpm(r){ return Math.max(1, Math.min(parseInt(r) || 10, 15)); }
+function runMinutes(turns, rpm){ return (parseInt(turns) || 0) / clampRpm(rpm); }
+function fmtMinutes(x){
+  if(x < 1) return Math.max(1, Math.round(x * 60)) + ' s';
+  const m = Math.floor(x), sec = Math.round((x - m) * 60);
+  return sec ? m + ' min ' + sec + ' s' : m + ' min';
+}
+function turnsPerDay(turns, interval){ return Math.round((parseInt(turns) || 0) * 1440 / Math.max(parseInt(interval) || 1440, 1)); }
+function turnsOf(m){ return m.turns || Math.max(1, (m.duration_minutes || 3) * clampRpm(m.speed_rpm)); }
+function scheduleLine(m){ return turnsOf(m) + ' turns ' + repeatLabel(m.interval_minutes); }
+
+// ================= Login =================
+function setAuthMode(mode){
+  authMode = mode;
+  document.getElementById('tabLogin').classList.toggle('active', mode === 'login');
+  document.getElementById('tabSignup').classList.toggle('active', mode === 'signup');
+  document.getElementById('authBtn').textContent = mode === 'login' ? 'Log in' : 'Create account';
+  document.getElementById('authPass').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+  document.getElementById('authHint').textContent = mode === 'signup'
+    ? 'Only emails approved by the admin can sign up. Ask the admin to add yours first.' : '';
+  document.getElementById('authMsg').textContent = '';
+}
+
+function authError(error){
+  const t = (error && error.message) || String(error);
+  if(/Database error saving new user|EMAIL_NOT_APPROVED/i.test(t)) return 'This email has not been approved yet — ask the admin to add it in the Admin menu.';
+  if(/Invalid login credentials/i.test(t)) return 'Wrong email or password.';
+  if(/already registered/i.test(t)) return 'This email already has an account — log in instead.';
+  if(/Email not confirmed/i.test(t)) return 'Confirm your email first (check your inbox), then log in.';
+  if(/Password should be/i.test(t)) return 'The password needs at least 6 characters.';
+  return t;
+}
+
+async function doAuth(){
+  const email = document.getElementById('authEmail').value.trim().toLowerCase();
+  const password = document.getElementById('authPass').value;
+  const msg = document.getElementById('authMsg');
+  const btn = document.getElementById('authBtn');
+  msg.className = 'msg'; msg.textContent = '';
+  if(!email || !password){ msg.className = 'msg err'; msg.textContent = 'Enter your email and a password.'; return; }
+  btn.disabled = true;
+  try {
+    if(authMode === 'login'){
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if(error) throw error;
+    } else {
+      const { data, error } = await sb.auth.signUp({ email, password });
+      if(error) throw error;
+      if(!data.session){
+        msg.className = 'msg ok';
+        msg.textContent = 'Account created. Check your email to confirm it, then log in.';
+        setAuthMode('login');
+        return;
+      }
+    }
+    await enterApp();
+  } catch(e){
+    msg.className = 'msg err'; msg.textContent = authError(e);
+  } finally { btn.disabled = false; }
+}
+document.getElementById('authPass').addEventListener('keydown', e => { if(e.key === 'Enter') doAuth(); });
+
+async function signOut(){
+  if(pollTimer) clearTimeout(pollTimer);
+  await sb.auth.signOut();
+  showAuth();
+}
+
+function showAuth(msg){
+  me = null; isAdmin = false; allMotors = []; motors = [];
+  document.getElementById('appScreen').style.display = 'none';
+  document.getElementById('authScreen').style.display = 'block';
+  if(msg){ const m = document.getElementById('authMsg'); m.className = 'msg err'; m.textContent = msg; }
+}
+
+async function enterApp(){
+  const { data: { session } } = await sb.auth.getSession();
+  if(!session){ showAuth(); return; }
+  const { data: prof, error } = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+  if(error){ showAuth('Could not load your account: ' + error.message + ' (has supabase_v4_multiuser.sql been run?)'); return; }
+  if(!prof){ await sb.auth.signOut(); showAuth('This account is not set up — ask the admin to approve your email, then sign up again.'); return; }
+  if(!prof.active){ await sb.auth.signOut(); showAuth('Your account has been disabled by the admin.'); return; }
+  me = prof; isAdmin = prof.role === 'admin';
+  document.getElementById('authScreen').style.display = 'none';
+  document.getElementById('appScreen').style.display = 'block';
+  document.getElementById('userEmail').textContent = prof.email;
+  const rt = document.getElementById('userRole');
+  rt.textContent = prof.role; rt.className = 'role-tag' + (isAdmin ? ' admin' : '');
+  document.getElementById('navAdmin').style.display = isAdmin ? '' : 'none';
+  document.getElementById('viewToggle').style.display = isAdmin ? '' : 'none';
+  await connect();
+}
+
+// ================= Data =================
+async function connect(){
+  document.getElementById('statusText').textContent = 'Connecting...';
+  if(isAdmin) await loadAdminData();
+  const ok = await refreshMotors(true);
+  if(!ok) return;
+  if(!selectedMotorId && motors.length) selectedMotorId = motors[0].id;
+  renderAll();
+  renderSetupCard();
+  startBurst(20);
+}
+
+function applyView(){
+  motors = (isAdmin && viewAll) ? allMotors.slice() : allMotors.filter(m => m.owner === me.id);
+}
+function setViewAll(v){
+  viewAll = v;
+  document.getElementById('viewMine').classList.toggle('active', !v);
+  document.getElementById('viewAll').classList.toggle('active', v);
+  applyView();
+  if(selectedMotorId !== 'new' && !motors.find(m => m.id === selectedMotorId)) selectedMotorId = motors.length ? motors[0].id : null;
+  renderAll(); checkDeviceReady();
+}
+function ownerEmail(id){ const u = users.find(x => x.id === id); return u ? u.email : 'another user'; }
+
+async function refreshMotors(first){
+  const { data, error } = await sb.from('winder_motors').select('*').order('id');
+  if(error){
+    document.getElementById('statusDot').className = 'dot off';
+    document.getElementById('statusText').textContent = 'Error: ' + error.message;
+    if(/JWT|token/i.test(error.message)) showAuth('Your login expired — please log in again.');
+    return false;
+  }
+  allMotors = data; applyView();
+  document.getElementById('statusDot').className = 'dot on';
+  document.getElementById('statusText').textContent = 'Connected — ' + motors.length + ' watch' + (motors.length === 1 ? '' : 'es');
+  checkPendingCommands();
+  if(!first) maybeRenderOverview();
+  checkDeviceReady();
+  return true;
+}
+
+let idlePollMs = 12000, burstPollMs = 2000, burstUntil = 0;
+function schedulePoll(){
+  if(pollTimer) clearTimeout(pollTimer);
+  const busy = Date.now() < burstUntil || !!store.get(SETUP_KEY, null);
+  pollTimer = setTimeout(async () => {
+    if(!document.hidden && me){ await pollLoop(); }
+    schedulePoll();
+  }, busy ? (store.get(SETUP_KEY, null) ? 3000 : burstPollMs) : idlePollMs);
+}
+function startBurst(seconds){ burstUntil = Date.now() + seconds * 1000; schedulePoll(); }
+document.addEventListener('visibilitychange', () => { if(!document.hidden && me){ pollLoop(); } });
+
+async function pollLoop(){
+  await refreshMotors();
+  await checkSetupProgress();
+}
+
+function isOnline(m){ return m.last_seen_epoch && nowSec() - m.last_seen_epoch <= 30; }
+function winderTag(m){
+  if(!m.device_id) return '<span class="ov-id">no winder set up</span>';
+  return isOnline(m) ? '<span class="ov-id on">● online</span>' : '<span class="ov-id off">○ offline</span>';
+}
+function winderNote(m){
+  if(!m.device_id) return 'No winder set up for this watch yet — use “Set up winder / change WiFi” below.';
+  return shortName(m.device_id) + ' · ' + (isOnline(m) ? 'online' : 'offline') + (m.firmware ? ' · firmware ' + escapeHtml(m.firmware) : '');
+}
+
+function checkDeviceReady(){
+  const banner = document.getElementById('deviceBanner');
+  const linked = motors.filter(m => m.device_id);
+  const online = linked.filter(isOnline).length;
+  banner.style.display = 'block';
+  if(!motors.length){
+    banner.style.background = '#2a2410'; banner.style.color = '#ffc857'; banner.style.border = '1px solid #4a3f1a';
+    banner.textContent = '○ No watches yet — tap “+ Add a watch” to set up your first winder';
+  } else if(!linked.length){
+    banner.style.background = '#2a2410'; banner.style.color = '#ffc857'; banner.style.border = '1px solid #4a3f1a';
+    banner.textContent = '○ No winder set up yet';
+  } else if(online === linked.length){
+    banner.style.background = '#0a2a1c'; banner.style.color = '#00e676'; banner.style.border = '1px solid #0f4a30';
+    banner.textContent = '● ' + (online === 1 ? 'Winder online' : 'All ' + online + ' winders online') + ' — ready to use';
+  } else {
+    banner.style.background = '#2a1420'; banner.style.color = '#ff5c72'; banner.style.border = '1px solid #4a1a28';
+    banner.textContent = '○ ' + online + ' of ' + linked.length + ' winders online — offline: ' +
+      linked.filter(m => !isOnline(m)).map(m => m.name).join(', ');
+  }
+}
+
+// ================= Tabs =================
+function switchTab(tab){
+  currentTab = tab;
+  for(const t of ['overview','schedule','settings','admin']){
+    document.getElementById(t + 'Panel').classList.toggle('active', tab === t);
+    document.getElementById('nav' + t[0].toUpperCase() + t.slice(1)).classList.toggle('active', tab === t);
+  }
+  if(tab === 'schedule'){ scheduleMode = 'view'; renderSchedule(); }
+  if(tab === 'settings') renderSettings();
+  if(tab === 'admin') loadAdminData().then(renderAdmin);
+}
+function openScheduleFor(id){ selectedMotorId = id; scheduleMode = 'view'; switchTab('schedule'); }
+function renderAll(){
+  renderOverview();
+  if(currentTab === 'schedule') renderSchedule();
+}
+
+// ================= Overview =================
+function overviewKey(){
+  return JSON.stringify(motors.map(m => [m.id, m.name, m.enabled, m.direction, m.speed_rpm, m.turns, m.interval_minutes, m.running, m.device_id, !!isOnline(m), m.owner])) +
+         JSON.stringify(pendingCmd) + viewAll;
+}
+function maybeRenderOverview(){
+  if(overviewKey() === lastRenderKey) return;
+  if(pointerBusy){ renderDeferred = true; return; }
+  renderOverview();
+}
+
+function checkPendingCommands(){
+  for(const id of Object.keys(pendingCmd)){
+    const p = pendingCmd[id];
+    const m = allMotors.find(x => String(x.id) === String(id));
+    if(!m){ delete pendingCmd[id]; continue; }
+    const taken = m.manual_command == null;
+    const done = taken && (p.cmd === 'stop' ? !m.running : true);
+    if(done){
+      delete pendingCmd[id];
+      showToast('"' + m.name + '" ' + (p.cmd === 'run' ? 'started' : 'stopped'), 'success');
+    } else if(Date.now() - p.at > 25000){
+      delete pendingCmd[id];
+      showToast('"' + m.name + '" did not respond — check that its winder is online', 'error');
+    }
+  }
+}
+
+function renderOverview(){
+  lastRenderKey = overviewKey();
+  const grid = document.getElementById('overviewGrid');
+  grid.innerHTML = '';
+  const runningCount = motors.filter(m => m.running).length;
+  const scheduledCount = motors.filter(m => hasSchedule(m) && !m.running).length;
+  document.getElementById('overviewStats').textContent = motors.length + ' watch' + (motors.length===1?'':'es') +
+    '  ·  ' + runningCount + ' running  ·  ' + scheduledCount + ' scheduled';
+
+  motors.forEach((m) => {
+    const badge = m.running
+      ? '<span class="ov-badge badge-running">Running now</span>'
+      : (hasSchedule(m) ? '<span class="ov-badge badge-scheduled">Scheduled</span>' : '<span class="ov-badge badge-off">No schedule</span>');
+    const owner = (isAdmin && m.owner !== me.id) ? `<span class="owner-tag">${escapeHtml(ownerEmail(m.owner))}</span>` : '';
+    const pc = pendingCmd[m.id];
+    const card = document.createElement('div');
+    card.className = 'ov-card';
+    card.innerHTML = `
+      <div class="ov-top">
+        <div class="ov-body" onclick="openScheduleFor(${m.id})">${dialSVG(m.running, hasSchedule(m))}</div>
+        <div class="ov-info">
+          <div class="ov-name-row" id="name-row-${m.id}">
+            <div class="ov-name" onclick="openScheduleFor(${m.id})">${escapeHtml(m.name)}</div>
+            <svg class="ov-edit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" onclick="startRename(${m.id})"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </div>
+          ${badge}${winderTag(m)}${owner}
+          ${hasSchedule(m) ? `<div class="ov-sched-line">${scheduleLine(m)} \u00B7 ${turnsPerDay(turnsOf(m), m.interval_minutes)} TPD</div>` : ''}
+        </div>
+      </div>
+      <div class="ov-quick">
+        <div class="ov-dir-seg" id="dir-seg-${m.id}">
+          <button class="dir-btn ${m.direction==='ccw'?'active':''}" onclick="quickSetDirection(${m.id}, 'ccw')" title="Counter-clockwise">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><polyline points="3 3 3 9 9 9"/></svg>
+          </button>
+          <button class="dir-btn ${m.direction==='both'?'active':''}" onclick="quickSetDirection(${m.id}, 'both')" title="Both - reverses every 5 turns">&#8646;</button>
+          <button class="dir-btn ${m.direction==='cw'?'active':''}" onclick="quickSetDirection(${m.id}, 'cw')" title="Clockwise">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><polyline points="21 3 21 9 15 9"/></svg>
+          </button>
+        </div>
+        <div class="ov-speed-row">
+          <input type="range" min="1" max="15" value="${Math.min(m.speed_rpm || 10, 15)}"
+            oninput="document.getElementById('speed-val-${m.id}').textContent = this.value + ' rpm'"
+            onchange="quickSetSpeed(${m.id}, this.value)" />
+          <span class="ov-speed-val" id="speed-val-${m.id}">${Math.min(m.speed_rpm || 10, 15)} rpm</span>
+        </div>
+      </div>
+      <div class="ov-actions">
+        <button class="ov-btn run ${pc && pc.cmd === 'run' ? 'waiting' : ''}" onclick="sendCommand(${m.id}, 'run')">${pc && pc.cmd === 'run' ? 'Starting…' : 'Run now'}</button>
+        <button class="ov-btn stop ${pc && pc.cmd === 'stop' ? 'waiting' : ''}" onclick="sendCommand(${m.id}, 'stop')">${pc && pc.cmd === 'stop' ? 'Stopping…' : 'Stop'}</button>
+      </div>`;
+    grid.appendChild(card);
+  });
+
+  const addCard = document.createElement('div');
+  addCard.className = 'ov-card add-ov-card';
+  addCard.textContent = '+ Add a watch';
+  addCard.onclick = () => startAddWatch();
+  grid.appendChild(addCard);
+}
+
+function startRename(id){
+  const row = document.getElementById('name-row-' + id);
+  const m = motors.find(x => x.id === id);
+  if(!row || !m) return;
+  row.innerHTML = `<input class="ov-name-input" id="rename-input-${id}" value="${escapeHtml(m.name)}" />`;
+  const input = document.getElementById('rename-input-' + id);
+  input.focus(); input.select();
+  input.addEventListener('blur', () => finishRename(id, input.value), { once: true });
+  input.addEventListener('keydown', (e) => { if(e.key === 'Enter') input.blur(); });
+}
+async function finishRename(id, newName){
+  const name = (newName || '').trim() || 'Unnamed watch';
+  const m = motors.find(x => x.id === id);
+  const { error } = await sb.from('winder_motors').update({ name }).eq('id', id);
+  if(error){ showToast('Rename failed: ' + error.message, 'error'); renderOverview(); return; }
+  if(m) m.name = name;
+  renderOverview();
+  showToast('Renamed to "' + name + '"', 'success');
+}
+
+// ================= Schedule =================
+function renderSchedule(){
+  renderMotorPicker();
+  if(selectedMotorId === 'new'){ renderAddWatchForm(); return; }
+  const m = motors.find(x => x.id === selectedMotorId);
+  if(!m){ document.getElementById('scheduleContent').innerHTML = '<div class="empty">Select a watch above, or add one.</div>'; return; }
+  if(scheduleMode === 'form') renderScheduleForm(m);
+  else if(hasSchedule(m)) renderScheduleSummary(m);
+  else renderNoSchedule(m);
+}
+
+function renderMotorPicker(){
+  const picker = document.getElementById('motorPicker');
+  picker.innerHTML = '';
+  motors.forEach(m => {
+    const chip = document.createElement('div');
+    chip.className = 'motor-chip' + (m.id === selectedMotorId ? ' active' : '');
+    chip.textContent = m.name;
+    chip.onclick = () => { selectedMotorId = m.id; scheduleMode = 'view'; renderSchedule(); };
+    picker.appendChild(chip);
+  });
+  const addChip = document.createElement('div');
+  addChip.className = 'motor-chip' + (selectedMotorId === 'new' ? ' active' : '');
+  addChip.textContent = '+ Add watch';
+  addChip.onclick = () => startAddWatch();
+  picker.appendChild(addChip);
+}
+
+function watchButtons(m){
+  return `<button class="ghost-btn" style="width:100%;margin-top:14px;padding:11px" onclick="startAddWatch(${m.id})">Set up winder / change WiFi</button>
+          <button class="remove-watch-btn" onclick="removeWatch(${m.id})">Remove watch</button>`;
+}
+
+function renderNoSchedule(m){
+  document.getElementById('scheduleContent').innerHTML = `
+    <div class="card-block">
+      <div class="no-sched-title">${escapeHtml(m.name)}</div>
+      <div class="wiring-note">${winderNote(m)}</div>
+      <div class="no-sched-sub">No schedule set yet — this watch won't wind automatically until you add one.</div>
+      <button class="add-sched-btn" onclick="scheduleMode='form'; renderSchedule();">+ Add schedule</button>
+      ${watchButtons(m)}
+    </div>`;
+}
+
+function renderScheduleSummary(m){
+  const dirLabel = m.direction === 'cw' ? 'Clockwise' : m.direction === 'ccw' ? 'Counter-clockwise' : 'Both (reverses every 5 turns)';
+  const t = turnsOf(m);
+  const startLabel = String(m.start_hour).padStart(2,'0') + ':' + String(m.start_minute).padStart(2,'0');
+  document.getElementById('scheduleContent').innerHTML = `
+    <div class="card-block">
+      <div class="no-sched-title">${escapeHtml(m.name)}</div>
+      <div class="wiring-note">${winderNote(m)}</div>
+      <div class="sched-summary-row"><span class="lbl">Direction</span><span class="val">${dirLabel}</span></div>
+      <div class="sched-summary-row"><span class="lbl">Starts</span><span class="val">${startLabel}</span></div>
+      <div class="sched-summary-row"><span class="lbl">Turns each time</span><span class="val">${t} turns</span></div>
+      <div class="sched-summary-row"><span class="lbl">Repeats</span><span class="val">${repeatLabel(m.interval_minutes)}</span></div>
+      <div class="sched-summary-row"><span class="lbl">Turns per day</span><span class="val">${turnsPerDay(t, m.interval_minutes)} TPD</span></div>
+      <div class="sched-summary-row"><span class="lbl">Speed</span><span class="val">${m.speed_rpm} rpm</span></div>
+      <div class="sched-summary-row"><span class="lbl">Each session takes</span><span class="val">${fmtMinutes(runMinutes(t, m.speed_rpm))}</span></div>
+      <div class="sched-actions">
+        <button class="edit-btn" onclick="scheduleMode='form'; renderSchedule();">Edit</button>
+        <button class="remove-btn" onclick="removeSchedule(${m.id})">Remove schedule</button>
+      </div>
+      ${watchButtons(m)}
+    </div>`;
+}
+
+function renderScheduleForm(m){
+  document.getElementById('scheduleContent').innerHTML = `
+    <div class="card-block">
+      <input class="name-input" id="f-name" value="${escapeHtml(m.name)}" placeholder="Name this watch" />
+      <div class="wiring-note">${winderNote(m)}</div>
+      <div class="row"><label>Direction</label>
+        <select id="f-dir">
+          <option value="cw" ${m.direction==='cw'?'selected':''}>Clockwise</option>
+          <option value="ccw" ${m.direction==='ccw'?'selected':''}>Counter-clockwise</option>
+          <option value="both" ${m.direction==='both'?'selected':''}>Both (reverses every 5 turns)</option>
+        </select>
+      </div>
+      <div class="row"><label>Start</label>
+        <input type="time" id="f-start" value="${String(m.start_hour).padStart(2,'0')}:${String(m.start_minute).padStart(2,'0')}" />
+      </div>
+      <div class="row"><label>Turns</label><input type="number" id="f-turns" style="flex:1;min-width:0;width:0" value="${turnsOf(m)}" min="1" max="2000" oninput="calcFromTurns()" /> each time</div>
+      <div class="row"><label>Repeat</label>
+        <select id="f-interval" onchange="calcFromTpd()">
+          ${(REPEAT_OPTIONS.includes(m.interval_minutes) ? REPEAT_OPTIONS : REPEAT_OPTIONS.concat([m.interval_minutes]).sort((a,b)=>a-b))
+             .map(v => `<option value="${v}" ${v === m.interval_minutes ? 'selected' : ''}>${repeatLabel(v)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="row"><label>Per day</label><input type="number" id="f-tpd" style="flex:1;min-width:0;width:0" value="${turnsPerDay(turnsOf(m), m.interval_minutes)}" min="1" oninput="calcFromTpd()" /> TPD</div>
+      <div class="speed-row">
+        <label>Speed</label>
+        <input type="range" id="f-speed" min="1" max="15" value="${Math.min(m.speed_rpm || 10, 15)}" oninput="document.getElementById('f-speed-val').textContent = this.value + ' rpm'; calcFromTurns()" />
+        <span class="speed-val" id="f-speed-val">${Math.min(m.speed_rpm || 10, 15)} rpm</span>
+      </div>
+      <div class="calc-note" id="f-calc"></div>
+      <div class="btnrow">
+        <button class="save" onclick="saveSchedule(${m.id})">${hasSchedule(m) ? 'Save changes' : 'Create schedule'}</button>
+        <button class="cancel" onclick="scheduleMode='view'; renderSchedule();">Cancel</button>
+      </div>
+    </div>`;
+  calcFromTurns();
+}
+
+// keep Turns, Repeat and Turns-per-day in step while editing
+function calcFromTurns(){
+  const t = parseInt(document.getElementById('f-turns').value) || 0;
+  const iv = parseInt(document.getElementById('f-interval').value);
+  const tpdEl = document.getElementById('f-tpd');
+  tpdEl.value = t ? turnsPerDay(t, iv) : '';
+  updateCalcNote();
+}
+function calcFromTpd(){
+  const d = parseInt(document.getElementById('f-tpd').value) || 0;
+  const iv = parseInt(document.getElementById('f-interval').value);
+  if(d > 0) document.getElementById('f-turns').value = Math.min(2000, Math.max(1, Math.round(d * iv / 1440)));
+  updateCalcNote();
+}
+function updateCalcNote(){
+  const t = parseInt(document.getElementById('f-turns').value) || 0;
+  const iv = parseInt(document.getElementById('f-interval').value);
+  const rpm = clampRpm(document.getElementById('f-speed').value);
+  const run = runMinutes(t, rpm);
+  const dir = document.getElementById('f-dir').value;
+  let txt = t ? `Each session takes about <b>${fmtMinutes(run)}</b>` + (dir === 'both' ? ' (reversing direction every 5 turns, with a short pause)' : '') +
+                ` \u00B7 <b>${turnsPerDay(t, iv)}</b> turns per day.` : 'Enter the number of turns.';
+  if(t && run >= iv) txt += '<br><span style="color:var(--stop)">Each session is longer than the gap between sessions \u2014 the winder will only rest 1 minute in between. Use fewer turns, a faster speed or a longer repeat.</span>';
+  txt += '<br><span class="hint">Most automatic watches need about 650\u2013800 turns per day \u2014 check your watch\u2019s TPD figure.</span>';
+  document.getElementById('f-calc').innerHTML = txt;
+}
+
+async function saveSchedule(id){
+  const start = document.getElementById('f-start').value.split(':');
+  const body = {
+    name: document.getElementById('f-name').value.trim() || 'Unnamed watch',
+    direction: document.getElementById('f-dir').value,
+    start_hour: parseInt(start[0]), start_minute: parseInt(start[1]),
+    interval_minutes: parseInt(document.getElementById('f-interval').value),
+    turns: parseInt(document.getElementById('f-turns').value),
+    speed_rpm: parseInt(document.getElementById('f-speed').value),
+    enabled: true
+  };
+  if(!(body.turns >= 1 && body.turns <= 2000)){ showToast('Turns must be between 1 and 2000', 'error'); return; }
+  body.duration_minutes = Math.max(1, Math.ceil(body.turns / clampRpm(body.speed_rpm)));   // for winders still on older sketches
+  const { error } = await sb.from('winder_motors').update(body).eq('id', id);
+  if(error){ showToast('Save failed: ' + error.message, 'error'); return; }
+  scheduleMode = 'view';
+  await refreshMotors();
+  renderSchedule(); startBurst(20);
+  showToast('Schedule saved', 'success');
+}
+
+async function removeSchedule(id){
+  if(!confirm('Remove this schedule? The watch will stop winding automatically until you add a new one.')) return;
+  const { error } = await sb.from('winder_motors').update({ enabled: false }).eq('id', id);
+  if(error){ showToast('Could not remove: ' + error.message, 'error'); return; }
+  await refreshMotors(); renderSchedule(); startBurst(20);
+  showToast('Schedule removed', 'success');
+}
+
+async function removeWatch(id){
+  const m = motors.find(x => x.id === id);
+  if(!m) return;
+  if(!confirm('Remove "' + m.name + '"? Its schedule is deleted and its winder stops. You can set the winder up again later.')) return;
+  const { error } = await sb.from('winder_motors').delete().eq('id', id);
+  if(error){ showToast('Could not remove: ' + error.message, 'error'); return; }
+  selectedMotorId = null;
+  await refreshMotors(); renderSchedule(); renderOverview(); startBurst(30);
+  showToast('Removed "' + m.name + '"', 'success');
+}
+
+async function quickSetDirection(id, dir){
+  const m = motors.find(x => x.id === id);
+  if(m) m.direction = dir;
+  document.querySelectorAll('#dir-seg-' + id + ' .dir-btn').forEach(btn => btn.classList.remove('active'));
+  const seg = document.getElementById('dir-seg-' + id);
+  if(seg) seg.children[{ cw: 2, both: 1, ccw: 0 }[dir]].classList.add('active');
+  const { error } = await sb.from('winder_motors').update({ direction: dir }).eq('id', id);
+  if(error){ showToast('Could not change direction: ' + error.message, 'error'); return; }
+  startBurst(20);
+  showToast('Direction set to ' + (dir === 'cw' ? 'clockwise' : dir === 'ccw' ? 'counter-clockwise' : 'both (reverses every 5 turns)') +
+            (m && m.running ? ' \u2014 applied now' : ''), 'success');
+}
+
+async function quickSetSpeed(id, value){
+  const speed = parseInt(value);
+  const m = motors.find(x => x.id === id);
+  if(m) m.speed_rpm = speed;
+  const { error } = await sb.from('winder_motors').update({ speed_rpm: speed,
+    duration_minutes: Math.max(1, Math.ceil(turnsOf(m || {}) / clampRpm(speed))) }).eq('id', id);
+  if(error){ showToast('Could not change speed: ' + error.message, 'error'); return; }
+  startBurst(20);
+  showToast('Speed set to ' + speed + ' rpm', 'success');
+}
+
+async function sendCommand(id, cmd){
+  const m = motors.find(x => x.id === id);
+  const { error } = await sb.from('winder_motors').update({ manual_command: cmd }).eq('id', id);
+  if(error){ showToast('Could not send ' + (cmd === 'run' ? 'Run' : 'Stop') + ': ' + error.message, 'error'); return; }
+  pendingCmd[id] = { cmd, at: Date.now() };
+  renderOverview(); startBurst(30);
+  if(m && !m.device_id) showToast('"' + m.name + '" has no winder set up yet', 'error');
+  else if(m && !isOnline(m)) showToast('"' + m.name + '" is offline — it will act on this when it reconnects', 'error');
+  else showToast((cmd === 'run' ? 'Run' : 'Stop') + ' sent — waiting for the winder…', 'success');
+}
+
+// ================= Saved WiFi networks (this device only) =================
+function wifiList(){ return store.get(WIFI_KEY, []); }
+function saveWifiList(l){ store.set(WIFI_KEY, l); }
+function addWifi(ssid, pass){
+  ssid = (ssid || '').trim();
+  if(!ssid){ showToast('Enter the WiFi name', 'error'); return false; }
+  const l = wifiList().filter(w => w.ssid !== ssid);
+  l.unshift({ ssid, pass: pass || '' });
+  saveWifiList(l);
+  return true;
+}
+function removeWifi(i){
+  const l = wifiList(); const w = l[i];
+  if(!w || !confirm('Remove "' + w.ssid + '" from this device?')) return;
+  l.splice(i, 1); saveWifiList(l); renderSettings();
+}
+function toggleWifiPass(i){
+  const el = document.getElementById('wpass-' + i);
+  const w = wifiList()[i];
+  if(!el || !w) return;
+  el.textContent = el.dataset.shown === '1' ? '•'.repeat(Math.min(w.pass.length, 12) || 4) : (w.pass || '(no password)');
+  el.dataset.shown = el.dataset.shown === '1' ? '0' : '1';
+}
+
+// ================= Settings =================
+function renderSettings(){
+  const l = wifiList();
+  document.getElementById('settingsPanel').innerHTML = `
+    <div class="section">
+      <h2>WiFi networks</h2>
+      <div class="hint">Saved on <b>this phone/computer only</b> (never uploaded). Used when you set up a winder — the app sends the details straight to the winder.
+        Winders need a <b>2.4 GHz</b> network.</div>
+      ${l.length ? l.map((w, i) => `
+        <div class="list-row">
+          <div class="list-main"><div class="list-title">${escapeHtml(w.ssid)}</div>
+            <div class="list-sub">password: <span id="wpass-${i}" data-shown="0">${'•'.repeat(Math.min(w.pass.length, 12) || 4)}</span></div></div>
+          <button class="ghost-btn" onclick="toggleWifiPass(${i})">Show</button>
+          <button class="danger-btn" onclick="removeWifi(${i})">Remove</button>
+        </div>`).join('') : '<div class="hint">No networks saved yet.</div>'}
+      <div class="inline-form">
+        <input id="s-ssid" placeholder="WiFi name" autocapitalize="off" autocorrect="off" />
+        <input id="s-pass" placeholder="WiFi password" type="password" />
+        <button onclick="if(addWifi(document.getElementById('s-ssid').value, document.getElementById('s-pass').value)){ showToast('WiFi saved on this device','success'); renderSettings(); }">Save</button>
+      </div>
+    </div>
+    <div class="section">
+      <h2>Your account</h2>
+      <div class="hint">${escapeHtml(me.email)} · ${isAdmin ? 'Admin' : 'User'}</div>
+      <div class="inline-form">
+        <input id="newPass" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" />
+        <button onclick="changePassword()">Change password</button>
+      </div>
+      <div style="margin-top:14px"><button class="danger-btn" onclick="signOut()">Sign out</button></div>
+    </div>`;
+}
+
+async function changePassword(){
+  const p = document.getElementById('newPass').value;
+  if(!p || p.length < 6){ showToast('Use at least 6 characters', 'error'); return; }
+  const { error } = await sb.auth.updateUser({ password: p });
+  if(error){ showToast('Could not change password: ' + error.message, 'error'); return; }
+  document.getElementById('newPass').value = '';
+  showToast('Password changed', 'success');
+}
+
+// ================= Add a watch / set up a winder =================
+// Flow: name + WiFi -> setup code (create_claim) -> phone joins the winder's hotspot ->
+// "Send WiFi to winder" opens the winder's page with the details -> winder joins WiFi and links itself.
+function startAddWatch(motorId){
+  setupDraft = { motorId: motorId || null };
+  selectedMotorId = 'new';
+  if(currentTab !== 'schedule'){ currentTab = 'schedule'; switchTab('schedule'); } else renderSchedule();
+}
+
+function renderAddWatchForm(){
+  const host = document.getElementById('scheduleContent');
+  const active = store.get(SETUP_KEY, null);
+  if(active){
+    host.innerHTML = '<div class="card-block"><div class="no-sched-title">A winder set-up is in progress</div><div class="no-sched-sub">Follow the steps in the blue box above, or cancel it there to start another one.</div></div>';
+    return;
+  }
+  const d = setupDraft || { motorId: null };
+  const target = d.motorId ? motors.find(m => m.id === d.motorId) : null;
+  const l = wifiList();
+  const wifiOptions = l.map((w, i) => `<option value="${i}">${escapeHtml(w.ssid)}</option>`).join('') + '<option value="new">+ Another network…</option>';
+  host.innerHTML = `
+    <div class="card-block">
+      <div class="no-sched-title">${target ? 'Set up the winder for “' + escapeHtml(target.name) + '”' : 'Add a watch'}</div>
+      <div class="no-sched-sub">${target ? 'Use this to change its WiFi, or to swap in a new winder board.' : 'Get your winder ready: it must run sketch v2.0 and be powered on.'}</div>
+      ${target ? '' : '<div class="field"><label>Watch name</label><input id="a-name" placeholder="e.g. Seiko Presage" /></div>'}
+      <div class="field"><label>WiFi for the winder</label>
+        <select id="a-wifi" onchange="document.getElementById('a-newwifi').style.display = this.value === 'new' ? '' : 'none'">${wifiOptions}</select>
+      </div>
+      <div id="a-newwifi" style="display:${l.length ? 'none' : ''}">
+        <div class="field"><label>WiFi name</label><input id="a-ssid" placeholder="2.4 GHz network name" autocapitalize="off" autocorrect="off" /></div>
+        <div class="field"><label>WiFi password</label><input id="a-pass" type="password" placeholder="password" /></div>
+        <div class="hint" style="margin:-4px 0 12px">Saved on this device for next time (Settings → WiFi networks).</div>
+      </div>
+      <button class="primary-btn" onclick="createSetup()">Get setup code</button>
+      ${target ? '<button class="ghost-btn" style="width:100%;margin-top:10px;padding:11px" onclick="selectedMotorId=' + target.id + '; renderSchedule();">Cancel</button>' : ''}
+    </div>`;
+}
+
+async function createSetup(){
+  const d = setupDraft || { motorId: null };
+  const sel = document.getElementById('a-wifi').value;
+  let wifi;
+  if(sel === 'new' || !wifiList().length){
+    const ssid = document.getElementById('a-ssid').value.trim(), pass = document.getElementById('a-pass').value;
+    if(!ssid){ showToast('Enter the WiFi name', 'error'); return; }
+    addWifi(ssid, pass); wifi = { ssid, pass };
+  } else {
+    wifi = wifiList()[parseInt(sel)];
+  }
+  const name = d.motorId ? null : ((document.getElementById('a-name') || {}).value || '').trim() || null;
+  const { data: code, error } = await sb.rpc('create_claim', { p_name: name, p_motor_id: d.motorId });
+  if(error){ showToast('Could not create a setup code: ' + error.message, 'error'); return; }
+  const target = d.motorId ? motors.find(m => m.id === d.motorId) : null;
+  store.set(SETUP_KEY, { code, ssid: wifi.ssid, pass: wifi.pass, name: target ? target.name : (name || 'New watch'),
+                         motorId: d.motorId, at: Date.now(), status: 'waiting' });
+  setupDraft = null;
+  renderSetupCard(); renderSchedule(); schedulePoll();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function sendUrl(s){
+  const back = location.href.split('#')[0].split('?')[0];
+  const q = 's=' + encodeURIComponent(s.ssid) + '&p=' + encodeURIComponent(s.pass || '') + '&c=' + encodeURIComponent(s.code) +
+            (back.startsWith('https://') ? '&r=' + encodeURIComponent(back) : '');
+  return WINDER_SETUP_ADDRESS + '/save?' + q;
+}
+
+function renderSetupCard(){
+  const host = document.getElementById('setupHost');
+  const s = store.get(SETUP_KEY, null);
+  if(!s || !me){ host.innerHTML = ''; return; }
+  if(s.status === 'expired'){
+    host.innerHTML = `<div class="setup-card" style="border-color:var(--stop)">
+      <h3>Setup code expired</h3>
+      <div class="hint">The winder for “${escapeHtml(s.name)}” did not check in within 30 minutes. Check the WiFi name and password, then start again.</div>
+      <div style="margin-top:12px"><button class="ghost-btn" onclick="cancelSetup()">Close</button></div></div>`;
+    return;
+  }
+  host.innerHTML = `
+    <div class="setup-card">
+      <h3><span class="pulse blue"></span>Setting up “${escapeHtml(s.name)}”</h3>
+      <div class="hint">Setup code <span class="code-box">${escapeHtml(s.code)}</span> · WiFi “${escapeHtml(s.ssid)}” · valid 30 min</div>
+      <ol class="steps">
+        <li>Power the winder. A new one starts in setup mode by itself; one that was set up before: <b>hold BOOT for 5 s</b>.</li>
+        <li>Phone WiFi settings → join <b>Winder-XXXX</b> (no password). If it says “no internet”, choose to stay connected. Turn off mobile data if the next step fails.</li>
+        <li>Come back here and tap <b>Send WiFi to winder</b>. (If a “not secure” warning shows, continue — the page is on the winder itself.)</li>
+        <li>Switch the phone back to your normal WiFi and return to this app. The watch appears within about 30 s.</li>
+      </ol>
+      <a class="send-btn" href="${escapeHtml(sendUrl(s))}">Send WiFi to winder</a>
+      <div class="hint" style="margin-top:12px">No luck? While joined to Winder-XXXX open <b>192.168.4.1</b> in the browser and type the WiFi details and the setup code yourself.</div>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+        <span class="status" id="setupStatus">Waiting for the winder…</span>
+        <span style="flex:1"></span>
+        <button class="ghost-btn" onclick="cancelSetup()">Cancel</button>
+      </div>
+    </div>`;
+}
+
+function cancelSetup(){
+  store.del(SETUP_KEY);
+  renderSetupCard();
+  if(currentTab === 'schedule') renderSchedule();
+}
+
+async function checkSetupProgress(){
+  const s = store.get(SETUP_KEY, null);
+  if(!s || s.status !== 'waiting') return;
+  const { data, error } = await sb.rpc('claim_status', { p_code: s.code });
+  if(error) return;
+  if(data === 'done'){
+    store.del(SETUP_KEY);
+    await refreshMotors();
+    const m = s.motorId ? motors.find(x => x.id === s.motorId) : motors.filter(x => x.owner === me.id).slice(-1)[0];
+    if(m) selectedMotorId = m.id;
+    renderSetupCard(); renderAll(); startBurst(30);
+    showToast('“' + s.name + '” is set up and online!', 'success');
+  } else if(data === 'expired' || data === 'unknown'){
+    s.status = 'expired'; store.set(SETUP_KEY, s); renderSetupCard();
+  } else {
+    const el = document.getElementById('setupStatus');
+    if(el) el.textContent = 'Waiting for the winder… (' + Math.round((Date.now() - s.at) / 60000) + ' min)';
+  }
+}
+
+// ================= Admin =================
+async function loadAdminData(){
+  if(!isAdmin) return;
+  const [u, a] = await Promise.all([sb.rpc('admin_list_users'), sb.from('allowed_emails').select('*').order('added_at')]);
+  if(!u.error) users = u.data || [];
+  if(!a.error) allowed = a.data || [];
+}
+
+function renderAdmin(){
+  if(!isAdmin){ document.getElementById('adminPanel').innerHTML = ''; return; }
+  const signedUp = new Set(users.map(u => u.email));
+  document.getElementById('adminPanel').innerHTML = `
+    <div class="section">
+      <h2>Approved emails</h2>
+      <div class="hint">Only these emails can sign up. Add someone here, then tell them to open the app and choose <b>Sign up</b>.
+        <b>User</b> = can add and control their own watches. <b>Admin</b> = everything, including this menu.</div>
+      ${allowed.length ? allowed.map((a, i) => `
+        <div class="list-row">
+          <div class="list-main"><div class="list-title">${escapeHtml(a.email)}</div>
+            <div class="list-sub">${a.role} · ${signedUp.has(a.email) ? 'has signed up' : 'not signed up yet'}</div></div>
+          <button class="danger-btn" onclick="removeAllowed(${i})">Remove</button>
+        </div>`).join('') : '<div class="hint">No approved emails yet.</div>'}
+      <div class="inline-form">
+        <input id="ad-email" type="email" placeholder="their@email.com" autocapitalize="off" />
+        <select id="ad-role"><option value="user">User</option><option value="admin">Admin</option></select>
+        <button onclick="addAllowed()">Approve</button>
+      </div>
+    </div>
+    <div class="section">
+      <h2>Users</h2>
+      <div class="hint">People who have signed up. Disabling someone blocks them straight away; deleting moves their watches to you.</div>
+      ${users.map(u => {
+        const self = u.id === me.id;
+        return `
+        <div class="list-row">
+          <div class="list-main"><div class="list-title">${escapeHtml(u.email)}${self ? ' (you)' : ''}</div>
+            <div class="list-sub">${u.watches} watch${u.watches == 1 ? '' : 'es'} · joined ${new Date(u.created_at).toLocaleDateString()} · ${u.active ? 'active' : 'DISABLED'}</div></div>
+          ${self ? `<span class="role-tag admin">admin</span>` : `
+          <select class="mini-select" onchange="setUserRole('${u.id}', this.value)">
+            <option value="user" ${u.role === 'user' ? 'selected' : ''}>User</option>
+            <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
+          </select>
+          <button class="ghost-btn" onclick="setUserActive('${u.id}', ${!u.active})">${u.active ? 'Disable' : 'Enable'}</button>
+          <button class="danger-btn" onclick="deleteUser('${u.id}')">Delete</button>`}
+        </div>`; }).join('')}
+    </div>`;
+}
+
+async function addAllowed(){
+  const email = document.getElementById('ad-email').value.trim().toLowerCase();
+  const role = document.getElementById('ad-role').value;
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ showToast('Enter a valid email', 'error'); return; }
+  const { error } = await sb.from('allowed_emails').upsert({ email, role });
+  if(error){ showToast('Could not approve: ' + error.message, 'error'); return; }
+  await loadAdminData(); renderAdmin();
+  showToast(email + ' approved — they can sign up now', 'success');
+}
+async function removeAllowed(i){
+  const email = (allowed[i] || {}).email; if(!email) return;
+  if(!confirm('Remove ' + email + ' from the approved list? (If they already signed up, use Disable or Delete under Users.)')) return;
+  const { error } = await sb.from('allowed_emails').delete().eq('email', email);
+  if(error){ showToast('Could not remove: ' + error.message, 'error'); return; }
+  await loadAdminData(); renderAdmin();
+}
+async function setUserRole(id, role){
+  const { error } = await sb.from('profiles').update({ role }).eq('id', id);
+  if(error){ showToast('Could not change role: ' + error.message, 'error'); }
+  else showToast('Role changed to ' + role, 'success');
+  await loadAdminData(); renderAdmin();
+}
+async function setUserActive(id, active){
+  const { error } = await sb.from('profiles').update({ active }).eq('id', id);
+  if(error){ showToast('Could not change: ' + error.message, 'error'); }
+  else showToast(active ? 'User enabled' : 'User disabled', 'success');
+  await loadAdminData(); renderAdmin();
+}
+async function deleteUser(id){
+  const u = users.find(x => x.id === id);
+  if(!u || !confirm('Delete ' + u.email + '? Their login is removed and their ' + u.watches + ' watch(es) move to you. This cannot be undone.')) return;
+  const { error } = await sb.rpc('admin_delete_user', { p_id: id });
+  if(error){ showToast('Could not delete: ' + error.message, 'error'); return; }
+  await loadAdminData(); renderAdmin(); await refreshMotors();
+  showToast(u.email + ' deleted', 'success');
+}
+
+// ================= Start =================
+sb.auth.onAuthStateChange((event) => { if(event === 'SIGNED_OUT') showAuth(); });
+(async () => {
+  const { data: { session } } = await sb.auth.getSession();
+  if(session) await enterApp(); else showAuth();
+})();
+</script>
+</body>
+</html>
